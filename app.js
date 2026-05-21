@@ -2,7 +2,8 @@
 const SUPABASE_URL = "https://fbrswhkbjhwmadnogowz.supabase.co";
 const SUPABASE_KEY = "sb_publishable_zBIvTbmDYSANKdAfvWA9fA_9_6fMGA3";
 
-const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// エラー回避のため、window.supabase を明示して初期化します
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // 状態管理変数
 let localStream = null;
@@ -12,7 +13,7 @@ let channel = null;
 let peerConnections = {}; // 他の参加者との接続を保持するオブジェクト
 let isMuted = false;
 
-// WebRTC用の無料STUNサーバー（接続の仲介用）
+// WebRTC用の無料STUNサーバー
 const rtcConfig = {
     iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
 };
@@ -20,11 +21,11 @@ const rtcConfig = {
 // 10人通話でもノイズを極限まで減らし、音質を最高にするためのマイク設定
 const audioConstraints = {
     audio: {
-        echoCancellation: true, // エコーキャンセラー
-        noiseSuppression: true, // ノイズサプレッション
-        autoGainControl: true,  // 自動ゲイン制御（音量均一化）
+        echoCancellation: true, 
+        noiseSuppression: true, 
+        autoGainControl: true,  
     },
-    video: false // 音声のみに絞って通信帯域を劇的に節約
+    video: false 
 };
 
 // DOM要素の取得
@@ -42,10 +43,11 @@ const muteBtn = document.getElementById('mute-btn');
 const leaveBtn = document.getElementById('leave-btn');
 const remoteAudios = document.getElementById('remote-audios');
 
-userIdTag.innerText = `Your ID: ${myId}`;
+if (userIdTag) userIdTag.innerText = `Your ID: ${myId}`;
 
 // 入室ボタンクリック時
 joinBtn.addEventListener('click', async () => {
+    loginError.innerText = "接続中..."; // 状態を表示
     const roomCode = roomCodeInput.value.trim().toUpperCase();
     const pin = pinInput.value.trim();
 
@@ -54,31 +56,39 @@ joinBtn.addEventListener('click', async () => {
         return;
     }
 
+    // カメラ・マイクのブラウザセキュリティ制限チェック
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        loginError.innerText = "エラー: 安全な接続(HTTPS)でアクセスしてください。";
+        return;
+    }
+
     try {
-        // 1. Supabaseから該当の部屋があるか検索
+        // 1. マイクの取得を先に試みる（ここでブラウザの許可ポップアップが出ます）
+        localStream = await navigator.mediaDevices.getUserMedia(audioConstraints);
+
+        // 2. Supabaseから該当の部屋があるか検索
         let { data: room, error } = await supabase
             .from('rooms')
             .select('*')
             .eq('room_code', roomCode)
-            .single();
+            .maybeSingle(); // エラーを出さない安全な取得方法に変更
 
-        if (error || !room) {
-            // 部屋がなければ、新しく自動作成（誰でも即座に部屋を作れる親切設計）
+        if (!room) {
+            // 部屋がなければ新しく自動作成
             const { error: createError } = await supabase
                 .from('rooms')
                 .insert([{ room_code: roomCode, pin: pin }]);
             
             if (createError) throw createError;
         } else {
-            // 部屋が存在した場合、PINコードが合っているか確認
+            // 部屋が存在した場合、PINコードを確認
             if (room.pin !== pin) {
                 loginError.innerText = "PINコードが正しくありません。";
+                // マイクを一旦止める
+                localStream.getTracks().forEach(track => track.stop());
                 return;
             }
         }
-
-        // 2. マイクの取得（音質最適化）
-        localStream = await navigator.mediaDevices.getUserMedia(audioConstraints);
         
         // 3. 通話ルームへの参加処理
         currentRoomCode = roomCode;
@@ -86,7 +96,7 @@ joinBtn.addEventListener('click', async () => {
 
     } catch (err) {
         console.error(err);
-        loginError.innerText = "エラーが発生しました。マイクの許可を確認してください。";
+        loginError.innerText = "接続エラー、またはマイクの許可が拒否されました。";
     }
 });
 
@@ -95,6 +105,7 @@ function enterRoom() {
     loginCard.classList.add('hidden');
     roomCard.classList.remove('hidden');
     roomTitle.innerText = `部屋: ${currentRoomCode}`;
+    loginError.innerText = "";
 
     // Supabase Realtimeを使ったシグナリングチャネルの作成
     channel = supabase.channel(`room_${currentRoomCode}`, {
@@ -103,28 +114,23 @@ function enterRoom() {
 
     // メッセージ（WebRTCの信号）を受信したときの処理
     channel.on('broadcast', { event: 'webrtc-signal' }, async ({ payload }) => {
-        if (payload.target !== myId) return; // 自分宛てじゃない信号は無視
+        if (payload.target !== myId) return; 
 
         const senderId = payload.sender;
 
         if (payload.type === 'offer') {
-            // 相手からの接続要求(Offer)を受信
             const pc = createPeerConnection(senderId);
             await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
-
-            // 相手に応答(Answer)を返す
             sendSignal(senderId, { type: 'answer', sdp: answer });
 
         } else if (payload.type === 'answer') {
-            // 送ったOfferに対する返答(Answer)を受信
             const pc = peerConnections[senderId];
             if (pc) {
                 await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
             }
         } else if (payload.type === 'candidate') {
-            // 回線経路情報(ICE Candidate)を受信
             const pc = peerConnections[senderId];
             if (pc && payload.candidate) {
                 await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
@@ -132,7 +138,7 @@ function enterRoom() {
         }
     });
 
-    // 誰かが部屋に入ってきた・出ていった（Presence機能）の検知
+    // メンバーの入退室を検知
     channel.on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState();
         updateUserList(state);
@@ -141,7 +147,6 @@ function enterRoom() {
     channel.on('presence', { event: 'join' }, ({ newPresets }) => {
         newPresets.forEach(presence => {
             if (presence.presence_ref !== myId) {
-                // 新しい人に自分から接続(Offer)を仕掛ける
                 const pc = createPeerConnection(presence.presence_ref);
                 pc.createOffer().then(offer => {
                     pc.setLocalDescription(offer);
@@ -159,17 +164,14 @@ function enterRoom() {
     });
 }
 
-// WebRTCピア接続の作成（ここが音質と接続の要）
 function createPeerConnection(targetUserId) {
     if (peerConnections[targetUserId]) return peerConnections[targetUserId];
 
     const pc = new RTCPeerConnection(rtcConfig);
     peerConnections[targetUserId] = pc;
 
-    // 自分のマイク音声を接続に追加
     localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
-    // 相手の音声ストリームが届いたとき、スピーカーから出力する処理
     pc.ontrack = (event) => {
         let audioEl = document.getElementById(`audio_${targetUserId}`);
         if (!audioEl) {
@@ -181,7 +183,6 @@ function createPeerConnection(targetUserId) {
         audioEl.srcObject = event.streams[0];
     };
 
-    // 自分の経路情報が見つかったら相手に教える
     pc.onicecandidate = (event) => {
         if (event.candidate) {
             sendSignal(targetUserId, { type: 'candidate', candidate: event.candidate });
@@ -191,7 +192,6 @@ function createPeerConnection(targetUserId) {
     return pc;
 }
 
-// 信号を送信する補助関数
 function sendSignal(targetUserId, payload) {
     channel.send({
         type: 'broadcast',
@@ -200,7 +200,6 @@ function sendSignal(targetUserId, payload) {
     });
 }
 
-// 画面上のユーザー一覧を更新
 function updateUserList(presenceState) {
     userList.innerHTML = '';
     const userIds = Object.keys(presenceState);
@@ -218,7 +217,6 @@ function updateUserList(presenceState) {
     });
 }
 
-// ミュートボタン
 muteBtn.addEventListener('click', () => {
     isMuted = !isMuted;
     localStream.getAudioTracks().forEach(track => track.enabled = !isMuted);
@@ -226,7 +224,6 @@ muteBtn.addEventListener('click', () => {
     muteBtn.classList.toggle('btn-danger', isMuted);
 });
 
-// 退室ボタン
 leaveBtn.addEventListener('click', () => {
-    location.reload(); // ページをリロードして全ての接続を完全にリセット（一番確実）
+    location.reload(); 
 });

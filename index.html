@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Room</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+    <div class="container">
+        <div id="login-card" class="card">
+            <h2>ボイスチャンネル入室</h2>
+            <div class="input-group">
+                <label>部屋コード</label>
+                <input type="text" id="room-code-input" placeholder="例: ROOM123">
+            </div>
+            <div class="input-group">
+                <label>PINコード (4桁)</label>
+                <input type="password" id="pin-input" placeholder="例: 1234" maxlength="4">
+            </div>
+            <button id="join-btn" class="btn">入室する</button>
+            <p id="login-error" class="error-msg"></p>
+        </div>
+
+        <div id="room-card" class="card hidden">
+            <div class="room-header">
+                <h2 id="room-title">部屋: </h2>
+                <span id="user-id-tag">Your ID: </span>
+            </div>
+            
+            <div class="user-list-section">
+                <h3>参加中のメンバー (<span id="member-count">1</span>人)</h3>
+                <div id="user-list">
+                    </div>
+            </div>
+
+            <div class="controls">
+                <button id="mute-btn" class="btn control-btn">マイクをミュート</button>
+                <button id="leave-btn" class="btn btn-danger">退室する</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="remote-audios" style="display:none;"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>

@@ -4,8 +4,46 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Voice Room</title>
-    <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    
+    <style>
+        :root {
+            --bg-color: #1e1f22;
+            --card-bg: #313338;
+            --text-color: #dbdee1;
+            --primary-color: #5865f2;
+            --primary-hover: #4752c4;
+            --danger-color: #da373c;
+            --danger-hover: #a92b2f;
+            --input-bg: #1e1f22;
+            --border-color: #3f4147;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: sans-serif; }
+        body { background-color: var(--bg-color); color: var(--text-color); display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 100vh; padding: 20px; }
+        .container { width: 100%; max-width: 450px; }
+        .card { background-color: var(--card-bg); padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
+        .hidden { display: none !important; }
+        h2 { margin-bottom: 20px; text-align: center; font-size: 24px; }
+        .input-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 8px; color: #b5bac1; font-size: 12px; text-transform: uppercase; font-weight: bold; }
+        input { width: 100%; padding: 10px; background-color: var(--input-bg); border: 1px solid transparent; border-radius: 4px; color: var(--text-color); font-size: 16px; outline: none; }
+        input:focus { border-color: var(--primary-color); }
+        .btn { width: 100%; padding: 12px; background-color: var(--primary-color); border: none; border-radius: 4px; color: white; font-size: 16px; font-weight: bold; cursor: pointer; }
+        .btn:hover { background-color: var(--primary-hover); }
+        .btn-danger { background-color: var(--danger-color); }
+        .btn-danger:hover { background-color: var(--danger-hover); }
+        .status-msg { color: #da373c; font-size: 14px; margin-top: 10px; text-align: center; }
+        .room-header { border-bottom: 1px solid var(--border-color); padding-bottom: 15px; margin-bottom: 20px; }
+        #user-id-tag { font-size: 12px; color: #b5bac1; }
+        .user-list-section { margin-bottom: 25px; }
+        h3 { font-size: 14px; color: #b5bac1; margin-bottom: 10px; }
+        #user-list { max-height: 200px; overflow-y: auto; background: var(--input-bg); border-radius: 4px; padding: 10px; }
+        .user-item { padding: 8px 10px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; }
+        .status-dot { width: 8px; height: 8px; background-color: #23a55a; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .controls { display: flex; gap: 10px; }
+        .control-btn { background-color: #4e5058; }
+        .control-btn:hover { background-color: #6d6f78; }
+    </style>
 </head>
 <body>
     <div class="container">
@@ -40,13 +78,246 @@
             </div>
         </div>
 
-        <div id="debug-box" style="margin-top: 20px; padding: 15px; background: #000; border: 1px solid #333; border-radius: 4px; font-family: monospace; font-size: 12px; color: #00ff00; max-height: 150px; overflow-y: auto;">
+        <div id="debug-box" style="margin-top: 20px; width: 100%; padding: 15px; background: #000; border: 1px solid #333; border-radius: 4px; font-family: monospace; font-size: 12px; color: #00ff00; max-height: 180px; overflow-y: auto; box-sizing: border-box;">
             <p style="color: #aaa; border-bottom: 1px solid #222; padding-bottom: 5px; margin-bottom: 5px;">🔧 システム診断ログ:</p>
             <div id="debug-log"></div>
         </div>
     </div>
 
     <div id="remote-audios" style="display:none;"></div>
-    <script src="app.js"></script>
+
+    <script>
+        // 画面にログを表示するデバッグ関数
+        function log(message, isError = false) {
+            const logDiv = document.getElementById('debug-log');
+            if (logDiv) {
+                const color = isError ? '#ff4444' : '#00ff00';
+                logDiv.innerHTML += `<p style="color: ${color}; margin-bottom: 4px;">[${new Date().toLocaleTimeString()}] ${message}</p>`;
+                logDiv.scrollTop = logDiv.scrollHeight;
+            }
+            console.log(message);
+        }
+
+        // ブラウザのキャッシュ対策として、起動時にアラートを出します
+        alert("新しいシステムが起動しました！この画面が表示されれば成功です。");
+        log("システム起動コマンドを受信しました。");
+
+        // 【重要】あなたのSupabaseのURLとAnon Keyに書き換えてください
+        const SUPABASE_URL = "https://fbrswhkbjhwmadnogowz.supabase.co";
+        const SUPABASE_KEY = "sb_publishable_zBIvTbmDYSANKdAfvWA9fA_9_6fMGA3...";
+
+        let supabase = null;
+        try {
+            if (!window.supabase) {
+                throw new Error("Supabaseのライブラリが読み込めていません。");
+            }
+            if (SUPABASE_URL.includes("xxxxxx")) {
+                throw new Error("SUPABASE_URL が初期値のままです。書き換えてください。");
+            }
+            supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+            log("Supabaseの初期化に成功しました。データベース通信可能です。");
+        } catch (e) {
+            log(`【致命的エラー】${e.message}`, true);
+        }
+
+        // 状態管理変数
+        let localStream = null;
+        let myId = Math.random().toString(36).substring(2, 9);
+        let currentRoomCode = null;
+        let channel = null;
+        let peerConnections = {};
+        let isMuted = false;
+
+        const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+        const audioConstraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false };
+
+        // DOM要素の取得
+        const loginCard = document.getElementById('login-card');
+        const roomCard = document.getElementById('room-card');
+        const roomCodeInput = document.getElementById('room-code-input');
+        const pinInput = document.getElementById('pin-input');
+        const joinBtn = document.getElementById('join-btn');
+        const loginError = document.getElementById('login-error');
+        const roomTitle = document.getElementById('room-title');
+        const userIdTag = document.getElementById('user-id-tag');
+        const userList = document.getElementById('user-list');
+        const memberCount = document.getElementById('member-count');
+        const muteBtn = document.getElementById('mute-btn');
+        const leaveBtn = document.getElementById('leave-btn');
+        const remoteAudios = document.getElementById('remote-audios');
+
+        if (userIdTag) userIdTag.innerText = `Your ID: ${myId}`;
+
+        // 入室ボタンクリック時
+        joinBtn.addEventListener('click', async () => {
+            log("入室ボタンが押されました。マイクの準備を始めます。");
+            loginError.style.color = "#dbdee1";
+            loginError.innerText = "1/3 マイクの準備中...";
+            
+            const roomCode = roomCodeInput.value.trim().toUpperCase();
+            const pin = pinInput.value.trim();
+
+            if (!roomCode || !pin) {
+                loginError.style.color = "#da373c";
+                loginError.innerText = "部屋コードとPINを入力してください。";
+                log("入力エラー: 空欄があります。", true);
+                return;
+            }
+
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia(audioConstraints);
+                log("マイクの取得に成功しました。");
+
+                loginError.innerText = "2/3 部屋を照合中...";
+                log(`データベース確認中... (部屋: ${roomCode})`);
+
+                let { data: room, error } = await supabase
+                    .from('rooms')
+                    .select('*')
+                    .eq('room_code', roomCode)
+                    .maybeSingle();
+
+                if (error) throw new Error(`通信エラー: ${error.message}`);
+
+                if (!room) {
+                    log("部屋が存在しないため、新規作成します。");
+                    const { error: createError } = await supabase
+                        .from('rooms')
+                        .insert([{ room_code: roomCode, pin: pin }]);
+                    if (createError) throw new Error(`作成失敗: ${createError.message}`);
+                    log("新規部屋を作成しました。");
+                } else {
+                    if (room.pin !== pin) {
+                        loginError.style.color = "#da373c";
+                        loginError.innerText = "PINコードが正しくありません。";
+                        log("認証エラー: PINが違います。", true);
+                        localStream.getTracks().forEach(track => track.stop());
+                        return;
+                    }
+                    log("部屋の認証に成功しました。");
+                }
+                
+                loginError.innerText = "3/3 サーバーに接続中...";
+                currentRoomCode = roomCode;
+                enterRoom();
+
+            } catch (err) {
+                loginError.style.color = "#da373c";
+                loginError.innerText = "接続に失敗しました。";
+                log(`【エラー】${err.message}`, true);
+                if (localStream) localStream.getTracks().forEach(track => track.stop());
+            }
+        });
+
+        function enterRoom() {
+            loginCard.classList.add('hidden');
+            roomCard.classList.remove('hidden');
+            roomTitle.innerText = `部屋: ${currentRoomCode}`;
+
+            log("通話チャンネル（Realtime）に接続中...");
+            channel = supabase.channel(`room_${currentRoomCode}`, {
+                config: { presence: { key: myId } }
+            });
+
+            channel.on('broadcast', { event: 'webrtc-signal' }, async ({ payload }) => {
+                if (payload.target !== myId) return; 
+                const senderId = payload.sender;
+
+                if (payload.type === 'offer') {
+                    log(`[通信] ${senderId} からの接続要求に応答します。`);
+                    const pc = createPeerConnection(senderId);
+                    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    sendSignal(senderId, { type: 'answer', sdp: answer });
+                } else if (payload.type === 'answer') {
+                    const pc = peerConnections[senderId];
+                    if (pc) await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+                } else if (payload.type === 'candidate') {
+                    const pc = peerConnections[senderId];
+                    if (pc && payload.candidate) await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+                }
+            });
+
+            channel.on('presence', { event: 'sync' }, () => {
+                updateUserList(channel.presenceState());
+            });
+
+            channel.on('presence', { event: 'join' }, ({ newPresets }) => {
+                newPresets.forEach(presence => {
+                    if (presence.presence_ref !== myId) {
+                        log(`[入室検知] メンバー ${presence.presence_ref} へ接続を開始します。`);
+                        const pc = createPeerConnection(presence.presence_ref);
+                        pc.createOffer().then(offer => {
+                            pc.setLocalDescription(offer);
+                            sendSignal(presence.presence_ref, { type: 'offer', sdp: offer });
+                        });
+                    }
+                });
+            });
+
+            channel.subscribe(async (status) => {
+                if (status === 'SUBSCRIBED') {
+                    log("通話サーバーへの接続が【完了】しました！他の人を呼んでください。");
+                    await channel.track({ online_at: new Date().toISOString(), isMuted: isMuted });
+                }
+            });
+        }
+
+        function createPeerConnection(targetUserId) {
+            if (peerConnections[targetUserId]) return peerConnections[targetUserId];
+            const pc = new RTCPeerConnection(rtcConfig);
+            peerConnections[targetUserId] = pc;
+
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            pc.ontrack = (event) => {
+                log(`[音声] ユーザー ${targetUserId} の声を受信、スピーカーへ出力します。`);
+                let audioEl = document.getElementById(`audio_${targetUserId}`);
+                if (!audioEl) {
+                    audioEl = document.createElement('audio');
+                    audioEl.id = `audio_${targetUserId}`;
+                    audioEl.autoplay = true;
+                    remoteAudios.appendChild(audioEl);
+                }
+                audioEl.srcObject = event.streams[0];
+            };
+
+            pc.onicecandidate = (event) => {
+                if (event.candidate) sendSignal(targetUserId, { type: 'candidate', candidate: event.candidate });
+            };
+
+            return pc;
+        }
+
+        function sendSignal(targetUserId, payload) {
+            channel.send({
+                type: 'broadcast',
+                event: 'webrtc-signal',
+                payload: { ...payload, sender: myId, target: targetUserId }
+            });
+        }
+
+        function updateUserList(presenceState) {
+            userList.innerHTML = '';
+            const userIds = Object.keys(presenceState);
+            memberCount.innerText = userIds.length;
+            userIds.forEach(id => {
+                const userItem = document.createElement('div');
+                userItem.className = 'user-item';
+                userItem.innerHTML = `<span><span class="status-dot"></span>${id === myId ? id + ' (あなた)' : id}</span>`;
+                userList.appendChild(userItem);
+            });
+        }
+
+        muteBtn.addEventListener('click', () => {
+            isMuted = !isMuted;
+            localStream.getAudioTracks().forEach(track => track.enabled = !isMuted);
+            muteBtn.innerText = isMuted ? "マイクを解除" : "マイクをミュート";
+            muteBtn.classList.toggle('btn-danger', isMuted);
+        });
+
+        leaveBtn.addEventListener('click', () => { location.reload(); });
+    </script>
 </body>
 </html>
